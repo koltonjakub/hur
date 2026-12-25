@@ -1,0 +1,11 @@
+build/
+.Xil/
+*.jou
+*.log
+*.str
+*.backup.*
+*.pb
+*.wdb
+xsim.dir/
+__pycache__/
+.ipynb_checkpoints/
