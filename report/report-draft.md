@@ -90,7 +90,7 @@ initial $readmemh("stream_in.mem", beats);
 | `blake256_lane` | passed | own run |
 | `axis_msg_distributor` | passed for 1, 3 and 4 lanes | own run |
 | `axis_digest_collector` | passed for 1, 3 and 4 lanes | own run |
-| `blake256_stream_wrapper` | not written yet | - |
+| `blake256_stream_wrapper` | passed for 1, 2 and 8 lanes | own run, 8 lanes |
 
 All synthesis runs were out of context. Nothing has been placed and routed or run on the board yet. `blake256_pkg` is a package and is tested through the modules that use it.
 
@@ -222,10 +222,13 @@ The package has no testbench of its own: it is tested through the modules that u
 
 **Timing.** `mc` is registered and appears one clock after `step`. The register keeps the wide multiplexers that pick the message words out of the path through the G functions. The compression module therefore has to request each step one clock ahead. The register holds data only, so it has no reset.
 
+**A bug found later.** `rnd` and `perm` were first computed in separate `assign` statements. Between two blocks `step` goes from 30 to 0, which changes `perm` but not `step[0]`. If the block `m` was also unchanged, xsim did not run the `always_comb` again and `mc` kept the words of step 30, so the second of two identical blocks got a wrong result. The wrapper testbench found this with 2 lanes; the earlier testbenches never sent identical blocks in a row. Both values are now computed inside the `always_comb`. The `assign` form should have been re-evaluated too, so this looks like a simulator problem, and whether synthesized logic was affected was not checked.
+
 **Verification.** `rtl/tb/blake256_msg_sched_tb.sv` applies the three records of `msg_sched.mem` (two random messages and one with `m[i] = i`) for all 28 steps. It checks that:
 
 - `mc` does not change before the clock edge and has the expected value after it,
-- steps 20–27 give the same words as steps 0–7.
+- steps 20–27 give the same words as steps 0–7,
+- step 0 is selected again after step 30 with an unchanged `m`.
 
 Run it from the repository root:
 
@@ -271,7 +274,7 @@ A 5-bit counter controls the whole sequence. It drives `step` of the scheduler d
 
 **Throughput** (calculated): 64 bytes per 31 clocks, which is 206 MB/s for one core at 100 MHz.
 
-**Verification.** `rtl/tb/blake256_compress_tb.sv` applies the 23 blocks of `compress.mem` twice: first back to back, then each after a random pause of 0–40 clocks with random values on the inputs. It checks:
+**Verification.** `rtl/tb/blake256_compress_tb.sv` applies the 23 blocks of `compress.mem` in three passes: back to back, then each after a random pause of 0–40 clocks with random values on the inputs, then each block twice in a row (a regression test for the scheduler bug described above). It checks:
 
 - `h_next` against the Python model, and both digests of `blake.pdf` Appendix C.1 independently of it,
 - 31 clocks from accept to `done`, and between back-to-back accepts,
@@ -450,7 +453,7 @@ Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, wi
 | RAMB36 | 2 |
 | Latches | 0 |
 
-The setup slack was 6.5 ns, with the longest path inside the compression core. Eight lanes would use about 29 000 LUTs, 41 % of the device (extrapolated).
+The setup slack was 6.5 ns, with the longest path inside the compression core. Eight lanes were estimated at about 29 000 LUTs; the synthesis of the whole wrapper confirms this.
 
 ## Message distributor: `axis_msg_distributor`
 
@@ -500,7 +503,7 @@ Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, wi
 
 **Operation.** The module waits for the lane its pointer selects, even if other lanes have finished earlier, so digest `k` belongs to message `k`. It sends `h0..h3` and then `h4..h7`, each word byte-swapped so that memory holds the standard digest byte string. The lane is acknowledged with the second beat, and `tlast` is set on that beat if the digest is marked last. The pointer starts at the same lane as in the distributor and is not reset between batches.
 
-No data is stored, since a lane holds its digest until it is acknowledged. As a result, `m_axis_tready` reaches combinationally into the control logic of the lanes. The timing of this path has to be checked in the full build.
+No data is stored, since a lane holds its digest until it is acknowledged. As a result, `m_axis_tready` reaches combinationally into the control logic of the lanes. In the synthesis of the wrapper this path is not the longest one.
 
 **Verification.** `rtl/tb/axis_digest_collector_tb.sv` tests `N_LANES` = 1, 3 and 4 with models of the lanes that offer the digests of `stream_out.mem`, two batches per pass. The passes are: all lanes ready at once, lanes finishing at random times, output backpressure and both. It checks every beat and `tlast`, that only the current lane is acknowledged, that a waiting beat does not change, and that without delays one beat passes per clock. Run it from the repository root:
 
@@ -511,3 +514,42 @@ vivado -mode batch -source scripts/test_axis_digest_collector.tcl
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, without the byte swap, and with `tlast` set on both beats.
 
 **Synthesis** (out of context, `N_LANES = 8`): 544 LUTs, mostly the multiplexer that selects one of eight digests, 15 registers, no latches. Timing was not checked for this module on its own.
+
+## Top level: `blake256_stream_wrapper`
+
+`rtl/blake256_stream_wrapper.v` is the top of the accelerator (`PLAN.md` §6.3): an AXI4-Stream input for headers and padded blocks and an AXI4-Stream output for digests. It contains structure only: one `axis_msg_distributor`, `N_LANES` instances of `blake256_lane` and one `axis_digest_collector`. It is plain Verilog so that the block design can use it as a module reference.
+
+**Parameters:** `N_LANES = 8`, `LANE_FIFO_DEPTH = 512`.
+
+**Ports:** `clk`, `resetn`, `s_axis_*` and `m_axis_*` (`tdata` 128 bits, `tkeep`, `tvalid`, `tready`, `tlast`). `s_axis_tkeep` is not used, since every beat is full. The `X_INTERFACE` attributes tie both streams to `clk` and mark `resetn` as active low.
+
+**Verification.** `rtl/tb/blake256_stream_wrapper_tb.sv` tests 1, 2 and 8 lanes with a 16-word lane FIFO, so that the 1 KB message is larger than the FIFO. It sends batches of 1, 7, 8, 9 and 12 golden messages and the batch of `stream_in.mem`, without stalls, with input gaps, with output backpressure and with both. It checks every output beat, `tlast` and `tkeep`. A further instance with 8 lanes and the default FIFO measures the throughput. Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_blake256_stream_wrapper.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`, after the scheduler fix described above.
+
+**Throughput in simulation** (8 lanes, 64 messages of 1 KB, no stalls, ideal source and sink):
+
+| Measure | Value |
+| --- | ---: |
+| Input beats | 4416 |
+| Clocks from first input to last digest | 4884 |
+| Steady state: clocks for 2720 data beats | 2760 |
+
+In steady state the input is busy in every clock and the headers take the difference, so the stream limits the rate, not the lanes. From the measured total, 64 KB of message data in 48.84 us at 100 MHz is about 1340 MB/s for this batch, including start-up and drain (calculated; DMA and software overheads are not included).
+
+**Block design check.** As a module reference, Vivado recognised `s_axis` and `m_axis` as 16-byte AXI4-Stream interfaces, both associated with `clk`, with `resetn` active low.
+
+**Synthesis** (out of context, 8 lanes, 100 MHz constraint; not placed and routed):
+
+| Resource | Used | Share of device |
+| --- | ---: | ---: |
+| LUT | 29 588 | 42 % |
+| Registers | 22 246 | 16 % |
+| RAMB36 | 16 | 7 % |
+| Latches | 0 | - |
+
+The setup slack was 6.5 ns, with the longest path inside a compression core.
