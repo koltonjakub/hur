@@ -174,3 +174,20 @@ vivado -mode batch -source scripts/test_blake256_round_step.tcl
 Result in xsim (Vivado 2024.1): `TEST PASSED`. With the unit index of the diagonal `b` results deliberately changed, the test reported wrong words `v_next[4..7]` and failed.
 
 Synthesis has not been run for this module, so there are no resource or timing figures yet.
+
+## Shared package: `blake256_pkg`
+
+`rtl/blake256_pkg.sv` holds what several modules share (`PLAN.md` §6.1). It is not a module and creates no hardware by itself.
+
+| Item | Content |
+| --- | --- |
+| `IV` | initial chain value, a flat 256-bit vector with word `i` at `[32*i +: 32]` |
+| `C` | 16 round constants, a table indexed `C[i]` |
+| `SIGMA` | 10 message permutations, indexed `SIGMA[round % 10][i]` |
+| `bswap32` | reverses the byte order of a 32-bit word |
+
+`C` and `SIGMA` are unpacked arrays, so they are written in the same order as in `blake.pdf`. `IV` is used as a bus, so its concatenation lists word 7 first.
+
+The package has no testbench of its own: it is tested through the modules that use it. Its values were also compared once with the Python model, using a temporary testbench that is not in the repository.
+
+Synthesis has not been run for this module, so there are no resource or timing figures yet.
