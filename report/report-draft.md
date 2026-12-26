@@ -347,3 +347,37 @@ vivado -mode batch -source scripts/test_blake256_block_assembler.tcl
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, without the byte swap, and with the module not waiting for `block_ready`.
 
 Synthesis has not been run for this module, so there are no resource or timing figures yet.
+
+## Stream FIFO: `axis_sync_fifo`
+
+`rtl/axis_sync_fifo.sv` is the input buffer of a lane (`PLAN.md` §6.3): a single-clock FIFO with a valid/ready handshake on both sides and first-word fall-through, so the oldest word is on the output whenever `m_valid` is high.
+
+**Parameters:** `DATA_W = 129` (128 bits of stream data and `last`) and `DEPTH = 512`.
+
+**Ports:** `clk`, `resetn`; write side `s_valid`, `s_ready`, `s_data`; read side `m_valid`, `m_ready`, `m_data`.
+
+**Structure.** The memory is an array with `ram_style = "block"`, addressed by a write and a read pointer, and `count` tracks the words in it. The read register of the block RAM is the output stage, which hides the one-clock read latency. The RAM and this register have no reset, as block RAM inference requires.
+
+- **Capacity** is `DEPTH + 1` words: `DEPTH` in the RAM and one in the output register.
+- **Throughput** is one word per clock in each direction.
+- **Latency:** a word written into an empty FIFO appears on the output two clock edges later.
+
+The FIFO is an own module, as laid out in `PLAN.md` §6.2. A Xilinx XPM macro (`xpm_fifo_axis` or `xpm_fifo_sync`) would be an alternative.
+
+**Verification.** `rtl/tb/axis_sync_fifo_tb.sv` uses `DEPTH = 5` and compares every delivered word with a queue of the accepted ones. It covers the latency, filling and draining, simultaneous read and write, random traffic and reset, and checks that `s_ready` follows the capacity and that waiting output does not change. Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_axis_sync_fifo.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with waiting output overwritten, and with `s_ready` going low one word late.
+
+**Synthesis** (out of context, default parameters, 100 MHz constraint; not placed and routed):
+
+| Resource | Used |
+| --- | ---: |
+| RAMB36 | 2 |
+| LUT | 37 |
+| Registers | 29 |
+
+The setup slack was 8.8 ns. Eight lanes need 16 of the 216 RAMB36 blocks for their FIFOs.
