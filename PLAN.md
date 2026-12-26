@@ -15,7 +15,7 @@ Numbers are labelled by origin:
 
 ### 1.1 Settle these with the instructor first
 
-1. **Topic approval.** BLAKE is not on the topic list, and the project is titled as *image processing* acceleration ("choose a simple vision algorithm"). An own topic must be multi-stage, make the HW/SW split a real decision, and be verifiable bit-exactly. Proposed framing: **image tile fingerprinting for tamper/change detection**. An image is cut into tiles, every tile is hashed with BLAKE-256, and the digests are compared with reference digests to produce a map of changed tiles. The hardware is a general BLAKE-256 batch engine, so the framing affects only the PS demo.
+1. **Topic approval.** BLAKE is not on the topic list and does not match the course's stated theme. An own topic must be multi-stage, make the HW/SW split a real decision, and be verifiable bit-exactly. Proposed topic: **a BLAKE-256 batch hashing accelerator**.
 2. **Tool version.** The spec asks for Vivado 2024.2; this machine has 2024.1. Get 2024.1 accepted or install 2024.2. Scripts must not hard-code the version.
 
 ### 1.2 Fixed design decisions
@@ -154,7 +154,7 @@ Modelled rate in MB/s of padded blocks, 512-beat lane FIFOs, ideal DMA [proto cy
 | 16 KB | 206 | 410 | 416 | 416 |
 | 64 KB | 206 | 236 | 236 | 236 |
 
-**Main limitation:** messages arrive one after another, so a lane FIFO must hold most of a message for the other lanes to be fed in time. With 512 beats (8 KB) full parallelism holds up to about 8 KB per message; beyond that throughput falls towards one lane. Tiles of 1–4 KB fit well. This belongs in the report.
+**Main limitation:** messages arrive one after another, so a lane FIFO must hold most of a message for the other lanes to be fed in time. With 512 beats (8 KB) full parallelism holds up to about 8 KB per message; beyond that throughput falls towards one lane. Messages of 1–4 KB fit well. This belongs in the report.
 
 **Resources:** one compression core used about 3200 LUTs and 1800 FFs and met a 5 ns clock out of context [proto], so 100 MHz has a large margin. Eight lanes with control and FIFOs: roughly 30k of 70,560 LUTs and 32 of 216 BRAM36, plus DMA and interconnect [est].
 
@@ -193,24 +193,32 @@ In PL the header is therefore `len_bits = tdata[63:0]`, `n_blocks = tdata[95:64]
 
 ### 5.1 `sw/model/`: reference model
 
+**Implemented in Python** (needs numpy; run the scripts from `sw/model/`):
+
 | File | Content |
 |---|---|
-| `blake256_ref.py` | Direct, readable scalar implementation of chapter 2. Defines correctness; never benchmarked as the baseline |
-| `blake256_np.py` | numpy version vectorized **over the batch**: state is 16 `uint32` arrays of length N, processed block index by block index. Handle mixed lengths by grouping messages with equal `n_blocks` |
-| `blake256.c`, `blake256_c.py` | C compression with `-O3`, loaded with `ctypes`, compiled on the board. This plays the role OpenCV/BLAS plays in other topics and is the **main CPU baseline** |
-| `stages.py` | Separately timed stages, below |
+| `blake256.py` | Chapter 2 in the order of `blake.pdf` §2.1. One compression code serves a single message (Python ints) and a batch (numpy `uint32` arrays) |
+| `timing.py` | `Stopwatch` on `perf_counter_ns`; `profile()` keeps the fastest run and subtracts the cost of its own calls |
+| `profile_stages.py` | Stage timings: scalar for 64 B, 1 KB, 16 KB; batch of 1, 16, 256, 4096 messages of 1 KB |
+| `test_model.py` | `unittest`: golden vectors of section 2.4 (scalar and batch), state after round 1, batch against scalar for lengths 0..300 |
 | `gen_vectors.py` | Testbench vectors, section 7.2 |
-| `test_model.py` | Checks all three implementations against section 2.4 and against each other on random lengths 0..300 |
-| `profile.py` | Stage timings for section 4.1 of the spec |
 
-Stages: `S1` load / convert image → `S2` cut into tiles → `S3` pad and add headers → `S4` hash → `S5` compare digests and draw the change map.
+Interface of `blake256.py`:
 
-Requirements for `S3`:
-- `frame_batch(messages)` handles a list of arbitrary byte strings.
-- `frame_uniform(array2d)` handles `(N, L)` arrays without a Python loop over messages. It builds the constant header and padding once and writes data by slice assignment.
-- Both can write directly into a supplied DMA buffer, avoiding an extra copy.
+| Function | Behaviour |
+|---|---|
+| `blake256(message)` | Bytes of any length → 32-byte digest |
+| `blake256_batch(messages)` | `(N, L)` `uint8` array → `(N, 32)` digests. All messages must have the same length; for mixed lengths, group them first |
+| `pad`, `parse`, `counters` | Padding, split into big-endian words, counter `t` per block |
+| `initialize`, `round_function`, `finalize`, `compress` | Compression function |
+| `G`, `message_words`, `half_round` | Units that match `blake256_g`, `blake256_msg_sched` and `blake256_round_step` |
 
-Only `S4` moves to PL. `S1`, `S2` and `S5` are cheap or already optimized, and `S3` coincides with the copy into the DMA buffer. Confirm this with the profile rather than assuming it.
+The profiled stages are padding, parsing, initialization, rounds, finalization and output. Both hash functions take an optional `Stopwatch`. In the first runs on the development PC the rounds took 87–99% of the time; repeat the profile on the board.
+
+Only compression moves to PL. Padding stays on PS (section 1.2).
+
+**Not yet implemented:**
+- `blake256.c`, `blake256_c.py`: C compression with `-O3`, loaded with `ctypes`, compiled on the board. This plays the role of the optimized CPU library that the spec requires as the reference and is the **main CPU baseline**. Add it to `test_model.py`.
 
 ### 5.2 `sw/pynq/`: accelerated version
 
@@ -229,18 +237,23 @@ Rules:
 - Pass explicit byte counts, since buffers are usually only partly used.
 - Implement a timeout by polling channel state. On timeout, report the DMA status registers and reload the overlay before continuing.
 - Reject an empty batch; accept an empty *message*.
-- Reuse `stages.py` for everything that stays on PS.
+- Reuse `sw/model/` for everything that stays on PS.
+
+Framing (part of the driver, not in the model yet):
+- `frame_batch(messages)` handles a list of arbitrary byte strings.
+- `frame_uniform(array2d)` handles `(N, L)` arrays without a Python loop over messages. It builds the constant header and padding once and writes data by slice assignment. `pad_batch` in the model already does the padding part.
+- Both can write directly into a supplied DMA buffer, avoiding an extra copy.
 
 `verify.py` (or first notebook part) compares hardware with the model bit-exactly for:
 - every golden vector, both alone and in one mixed batch,
 - all lengths 0..200 in one batch,
-- all-zero and all-0xFF tiles,
+- all-zero and all-0xFF messages,
 - batch sizes 1, 7, 8, 9 and a large one (around the lane count),
 - one message larger than the lane FIFO, e.g. 64 KB,
 - two batches in a row without reloading,
-- real images.
+- real files.
 
-`demo.ipynb` hashes an image's tiles, alters a few pixels, hashes again and overlays the changed tiles. `benchmark.py` implements chapter 9.
+`demo.ipynb` hashes a batch of messages, alters a few bytes, hashes again and shows which digests changed. `benchmark.py` implements chapter 9.
 
 ---
 
@@ -363,7 +376,21 @@ All clock pins connect to `pl_clk0`, including the PS `maxihpm0_fpd_aclk` and `s
 
 - Fixed seed, deterministic output in `rtl/tb/data/`, small enough to commit.
 - Word files hold one 32-bit word per line, word 0 first. Stream files hold one 128-bit beat per line as a 32-digit hex number with memory byte 0 in the **lowest** digits.
-- Expected values always come from `blake256_ref.py`, never from RTL output.
+- Expected values always come from `sw/model/blake256.py`, never from RTL output.
+- Record layouts and usage are described in `report/report-draft.md`.
+
+| File | Used by |
+|---|---|
+| `g.mem` | `blake256_g_tb` |
+| `msg_sched.mem` | `blake256_msg_sched_tb` |
+| `round_step.mem` | `blake256_round_step_tb` |
+| `compress.mem` | `blake256_compress_tb` |
+| `counter_gen.mem` | `blake256_counter_gen_tb` |
+| `stream_blocks.mem` | assembler and lane testbenches |
+| `stream_in.mem` | assembler, lane, distributor and wrapper testbenches |
+| `stream_out.mem` | expected output of the wrapper testbench |
+
+The stream files hold one batch of 11 random messages. The golden batch and the other cases in 7.3 (several lane counts, message counts, a message larger than the FIFO) need more vectors.
 
 ### 7.3 Testbench per module
 
@@ -445,17 +472,17 @@ Add `deployment/` and `*.so` to `.gitignore` while working. For the final versio
 
 | Measurement | Method |
 |---|---|
-| Profile S1–S5 on PS | Best of several runs, several tile and image sizes |
+| Stage profile on PS | `profile_stages.py`: best of several runs, several message and batch sizes |
 | CPU baselines | C on one core (main), numpy batch; optionally C on four cores, reported separately |
 | PL only | `run_prepared` on a prepared buffer |
-| Whole system | Image in memory → S2, S3, transfer, S5 result |
+| Whole system | Messages in memory → padding and framing, transfer, digests |
 
 Sweeps:
-- batch size N = 1, 2, 4, … until the CMA or DMA limit, at 1 KB tiles,
+- batch size N = 1, 2, 4, … until the CMA or DMA limit, at 1 KB messages,
 - message size 64 B to 64 KB at a fixed total size, to show the FIFO effect from 3.5,
 - lane count 1, 2, 4, 8, as separate bitstreams, with LUT/FF/BRAM use for each.
 
-Report time, messages/s, MB/s of original data, images/s, and speed-up over the C baseline. State whether MB/s counts message bytes or padded bytes.
+Report time, messages/s, MB/s of original data, and speed-up over the C baseline. State whether MB/s counts message bytes or padded bytes.
 
 ### 9.2 Theoretical limits at 100 MHz [calc]
 
@@ -467,14 +494,14 @@ Report time, messages/s, MB/s of original data, images/s, and speed-up over the 
 | HP0 | 128 bit/clock per direction, 1600 MB/s each |
 | S2MM | 32 B per message, far from its limit |
 
-Worked example, 1024×768 grayscale image, 32×32 tiles: 768 messages of 17 blocks.
+Worked example, 768 messages of 1 KB (17 blocks each).
 - Input: `768 * (1 + 68)` = 52,992 beats = **0.53 ms**.
 - Lanes: `768/8 * 17 * 31` = 50,592 clocks = 0.51 ms.
 - The stream is the narrower of the two, so PL time should be slightly above 0.53 ms plus DMA overhead.
 
 ### 9.3 Questions the report must answer
 
-- Which element is the bottleneck for PL only, and which for the whole system? The likely answer for the whole system is S2/S3 on the PS. Verify it.
+- Which element is the bottleneck for PL only, and which for the whole system? The likely answer for the whole system is padding and framing on the PS. Verify it.
 - Fit `time = overhead + N * time_per_message`. The overhead (Python, cache maintenance, DMA start) explains why PL loses for small N. Give the break-even N.
 - Why does throughput fall for long messages?
 - Can lanes be removed without loss? If the whole system is PS-bound, 4 lanes or fewer may give the same result.
@@ -489,11 +516,11 @@ Each package can be given to a separate session together with this file. Finish 
 | WP | Work | Depends on | Acceptance |
 |---|---|---|---|
 | 0 | Topic and tool approval; git identity; `.gitignore`; README skeleton | – | Instructor's written approval |
-| 1 | `blake256_ref.py`, numpy, C, `test_model.py`, `gen_vectors.py` | 0 | All section 2.4 digests match in all three; vectors reproducible |
+| 1 | Python model, tests and vectors (**done**); C baseline (**open**) | 0 | All section 2.4 digests match in scalar, numpy and C; vectors reproducible |
 | 2 | `sim_common.tcl`, `blake256_pkg`, `blake256_g`, `msg_sched`, `round_step`, `compress` with tests | 1 | 4 testbenches pass; 31-clock period |
 | 3 | `counter_gen`, `axis_sync_fifo`, `block_assembler`, `lane` with tests | 2 | Lane reproduces all golden vectors under stalls |
 | 4 | Distributor, collector, wrapper with tests; `test_all.sh` | 3 | All 11 testbenches pass |
-| 5 | `stages.py`, `profile.py`; profiling on the board | 1 | Stage table and HW/SW decision written |
+| 5 | Profiling on the board with `profile_stages.py` | 1 | Stage table and HW/SW decision written |
 | 6 | `build.tcl` | 4 | Fresh clone → `.bit`, `.hwh`, reports; no negative slack |
 | 7 | PYNQ driver, `verify.py`, demo | 5, 6 | Every case in 5.2 bit-exact on the board |
 | 8 | Benchmarks, lane variants, report | 7 | All of chapter 9 answered with measured data |
