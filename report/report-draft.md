@@ -88,7 +88,8 @@ initial $readmemh("stream_in.mem", beats);
 | `blake256_block_assembler` | passed | in the lane |
 | `axis_sync_fifo` | passed | own run and in the lane |
 | `blake256_lane` | passed | own run |
-| `axis_msg_distributor`, `axis_digest_collector`, `blake256_stream_wrapper` | not written yet | - |
+| `axis_msg_distributor` | passed for 1, 3 and 4 lanes | own run |
+| `axis_digest_collector`, `blake256_stream_wrapper` | not written yet | - |
 
 All synthesis runs were out of context. Nothing has been placed and routed or run on the board yet. `blake256_pkg` is a package and is tested through the modules that use it.
 
@@ -449,3 +450,31 @@ Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, wi
 | Latches | 0 |
 
 The setup slack was 6.5 ns, with the longest path inside the compression core. Eight lanes would use about 29 000 LUTs, 41 % of the device (extrapolated).
+
+## Message distributor: `axis_msg_distributor`
+
+`rtl/axis_msg_distributor.sv` sends whole messages of the input stream to the lanes in round-robin order (`PLAN.md` §6.3): message `k` goes to lane `k mod N_LANES`.
+
+**Parameter:** `N_LANES = 8`.
+
+**Ports.**
+
+| Signal | Direction | Width | Meaning |
+| --- | --- | ---: | --- |
+| `clk`, `resetn` | in | 1 | clock; synchronous reset, active low |
+| `s_axis_tdata`, `s_axis_tlast` | in | 128, 1 | input stream |
+| `s_axis_tvalid`, `s_axis_tready` | in, out | 1 | handshake of the input stream |
+| `lane_data`, `lane_last` | out | 128, 1 | shared by all lanes |
+| `lane_valid`, `lane_ready` | out, in | `N_LANES` | one bit per lane |
+
+**Operation.** The header of a message gives its number of blocks, so the module counts `4 * n_blocks` data beats and then moves its pointer to the next lane. Only the selected lane sees `valid`, and its `ready` is passed back to the input. The data path is combinational; only the pointer and the beat count are stored. The beat count is 34 bits wide, enough for any 32-bit `n_blocks`. The pointer is not reset between batches, so the digest collector has to keep the same order.
+
+**Verification.** `rtl/tb/axis_msg_distributor_tb.sv` tests `N_LANES` = 1, 3 and 4 with the batch of `stream_in.mem`, sent twice per pass. The passes are: without stalls, with input gaps, with random lane readiness and with one lane closed for long times. It checks that each beat reaches the expected lane unchanged, that `ready` comes from that lane, and that without stalls one beat passes per clock. Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_axis_msg_distributor.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with the pointer restarted after each batch, and with one beat counted short.
+
+**Synthesis** (out of context, `N_LANES = 8`): 91 LUTs, 37 registers, no latches. Timing was not checked for this module on its own.
