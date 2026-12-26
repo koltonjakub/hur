@@ -6,7 +6,7 @@
 # Layout on the board, under /home/xilinx/jupyter_notebooks/blake256:
 #   *.py, demo.ipynb     driver, software model, notebook
 #   *.bit, *.hwh         from deployment/, next to the notebook
-#   data/                files of data/ and the .mem files of rtl/tb/data/
+#   data/                files of data/
 # ssh asks for the password once; no password is stored.
 # Files of the same name on the board are overwritten; an existing demo.ipynb is first
 # kept as demo.ipynb.bak, since it holds the outputs of earlier runs.
@@ -25,7 +25,7 @@ code=(
 )
 shopt -s nullglob
 bitstreams=("$root"/deployment/*.bit "$root"/deployment/*.hwh)
-data=("$root"/data/* "$root"/rtl/tb/data/*.mem)
+data=("$root"/data/*)
 
 if [[ ! -e $root/deployment/blake256.bit && ! -e $root/deployment/blake256_n1.bit ]]; then
     echo "error: no bitstream in deployment/, run scripts/build.tcl first" >&2
