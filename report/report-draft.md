@@ -306,3 +306,44 @@ vivado -mode batch -source scripts/test_blake256_counter_gen.tcl
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with `t` not zero in a padding-only block, and with the length comparison cut to 32 bits.
 
 Synthesis has not been run for this module, so there are no resource or timing figures yet.
+
+## Block assembler: `blake256_block_assembler`
+
+`rtl/blake256_block_assembler.sv` turns the 128-bit input stream of one lane into 512-bit blocks (`PLAN.md` §4 and §6.3). A transfer on the stream is one beat. Each message is one header beat followed by four data beats per padded block.
+
+**Ports.**
+
+| Signal | Direction | Width | Meaning |
+| --- | --- | ---: | --- |
+| `clk`, `resetn` | in | 1 | clock; synchronous reset, active low |
+| `s_valid`, `s_ready` | in, out | 1 | handshake of the input stream |
+| `s_data` | in | 128 | header or data beat |
+| `s_last` | in | 1 | last beat of a batch |
+| `msg_start` | out | 1 | high while the header beat is accepted |
+| `len_bits` | out | 64 | message length in bits, valid with `msg_start` |
+| `block_valid`, `block_ready` | out, in | 1 | handshake of the assembled block |
+| `block` | out | 512 | the 16 message words |
+| `block_first`, `block_final` | out | 1 | first or last block of the message |
+| `batch_last` | out | 1 | last block of the batch |
+
+**Header beat.** Bits 63:0 are the length in bits and bits 95:64 the number of padded blocks, both computed by the PS and not byte-swapped. The number of blocks tells the module which block is the last one, so the two fields must agree.
+
+**States.**
+
+| State | Action | Next |
+| --- | --- | --- |
+| `HEADER` | accept the header, load the block count, pulse `msg_start` | `COLLECT` |
+| `COLLECT` | accept four data beats, swapping the bytes of each word | `OFFER` |
+| `OFFER` | hold the block until it is accepted, take no input | `COLLECT`, or `HEADER` after the final block |
+
+The block is built in a 512-bit shift register: each beat enters at the top, so after four beats the first one holds words 0–3. Without stalls a block takes 5 clocks (4 beats and 1 offer), well within the 31 clocks of the compression core, so the next block can be collected while the core works.
+
+**Verification.** `rtl/tb/blake256_block_assembler_tb.sv` sends the batch of `stream_in.mem` (11 messages, 155 beats) four times: without stalls, with input gaps, with a slow receiver and with both. It checks all words of the 36 blocks against `stream_blocks.mem`, the three flags, one `msg_start` per message with the right length, that an offered block stays unchanged until accepted, and that the pass without stalls takes 191 clocks. Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_blake256_block_assembler.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, without the byte swap, and with the module not waiting for `block_ready`.
+
+Synthesis has not been run for this module, so there are no resource or timing figures yet.
