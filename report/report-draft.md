@@ -92,7 +92,7 @@ initial $readmemh("stream_in.mem", beats);
 | `axis_digest_collector` | passed for 1, 3 and 4 lanes | own run |
 | `blake256_stream_wrapper` | passed for 1, 2 and 8 lanes | own run, 8 lanes |
 
-All synthesis runs were out of context. Nothing has been placed and routed or run on the board yet. `blake256_pkg` is a package and is tested through the modules that use it.
+The synthesis figures in the module sections below are from out-of-context runs. The full design has since been placed, routed and run on the board (see the last sections). `blake256_pkg` is a package and is tested through the modules that use it.
 
 ## G function: `blake256_g`
 
@@ -553,3 +553,53 @@ In steady state the input is busy in every clock and the headers take the differ
 | Latches | 0 | - |
 
 The setup slack was 6.5 ns, with the longest path inside a compression core.
+
+## Running all testbenches: `scripts/test_all.sh`
+
+`scripts/test_all.sh [jobs]` runs every `scripts/test_*.tcl` in its own Vivado process, 3 at a time by default, with the logs in `build/test_all/<test>/`. It prints a summary and returns a non-zero code if any test failed. All 11 tests passed; with a rotation in `blake256_g` deliberately broken, the five tests that include that module failed.
+
+## Full build: `scripts/build.tcl`
+
+```
+vivado -mode batch -source scripts/build.tcl                    # 8 lanes: blake256.bit
+vivado -mode batch -source scripts/build.tcl -tclargs 1         # 1 lane:  blake256_n1.bit
+```
+
+The script creates the project and the block design of `PLAN.md` §6.4 (PS, AXI DMA with 128-bit streams, two SmartConnects, reset and the accelerator), runs synthesis, implementation and bitstream generation, and copies the bitstream, the hardware handoff and the reports to `deployment/`. It fails if a run does not finish, if timing is not met or if the PL clock is wrong. Without a board preset the default clock source gave 96.97 MHz instead of 100, so the clock is taken from the IOPLL (99.999 MHz).
+
+**Implementation results** (placed and routed, Vivado 2024.1):
+
+| | 8 lanes | 1 lane |
+| --- | ---: | ---: |
+| LUT | 33 706 (48 %) | 8 306 (12 %) |
+| Registers | 29 947 | 10 475 |
+| Setup slack at 100 MHz | 3.28 ns | 3.82 ns |
+| Hold slack | 0.010 ns | 0.011 ns |
+
+The 2 and 4 lane variants have not been built yet.
+
+# PYNQ driver and demo
+
+`sw/pynq/blake256_accel.py` pads the messages with the functions of `sw/model/`, adds the headers, starts the receive and then the send channel, and waits with a timeout. Batches that do not fit into one transfer are split at message boundaries. `frame_uniform` frames messages of equal length without a Python loop. `sw/pynq/demo.ipynb` runs the golden checks and a stress test.
+
+## First measurements on the board
+
+8 lanes, PL clock 99.999 MHz, messages of 1024 bytes, one DMA transfer per batch, best of 5 runs. MB/s counts message bytes. *PL only* is the DMA transfer of a prepared buffer; *whole system* also includes framing on the PS and copying the digests.
+
+**Correctness:** the 12 golden vectors (alone and in mixed batches) and the batch of `stream_in.mem` matched; the largest batch of 60 787 messages matched the numpy model and stayed correct in 50 further repetitions (3.11 GB hashed).
+
+| Messages | PL only, ms | MB/s | Whole system, ms | MB/s |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.381 | 2.7 | 0.739 | 1.4 |
+| 16 | 0.405 | 40.5 | 0.753 | 21.8 |
+| 256 | 0.762 | 343.8 | 1.306 | 200.7 |
+| 4096 | 6.502 | 645.1 | 11.511 | 364.4 |
+| 60787 | 91.091 | 683.3 | 155.287 | 400.8 |
+
+**Observations.**
+
+- For small batches a fixed overhead dominates: about 0.38 ms for the DMA transfer alone and 0.74 ms for the whole system.
+- For the largest batch the PS part (mainly framing) takes 64 ms of 155 ms, about 41 %.
+- The numpy model needed 15.9 s for the same 60 787 messages (one run, in chunks of 8192), about 100 times the whole-system time. This is **not** the required baseline: the optimized C version is still missing.
+
+**Open point: PL-only throughput is about half of the estimate.** The input buffer of 64 MiB took 91 ms, about 737 MB/s or 2.2 clocks per 128-bit beat. The stream could carry 1600 MB/s, and the simulation with an ideal source reached one beat per clock in steady state, so the limit is probably outside the accelerator, in the path from DDR through HP0 and the DMA. This has not been investigated. Candidates to check are the DMA burst size (left at its default) and the data width of the HP0 port at run time. A run with the 1-lane bitstream has not been recorded.
