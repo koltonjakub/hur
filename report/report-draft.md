@@ -268,3 +268,41 @@ vivado -mode batch -source scripts/test_blake256_compress.tcl
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with the compression made one clock longer, and with the wrong half of `t` in one state word.
 
 Synthesis has not been run on this code, so there are no resource or timing figures yet. The 100 MHz target is still to be confirmed.
+
+## Block counter: `blake256_counter_gen`
+
+`rtl/blake256_counter_gen.sv` produces the counter `t` of each block of a message (`blake.pdf` §2.1.3, `PLAN.md` §2.3 and §6.3). `t` is the number of message bits hashed up to and including the block, and 0 for a block that holds only padding. It is computed in the PL from the message length, so the input stream needs no metadata per block.
+
+**Ports.**
+
+| Signal | Direction | Width | Meaning |
+| --- | --- | ---: | --- |
+| `clk` | in | 1 | clock |
+| `msg_start` | in | 1 | a new message begins, load `len_bits` |
+| `len_bits` | in | 64 | message length in bits |
+| `advance` | in | 1 | the current block has been used, move to the next |
+| `t` | out | 64 | counter of the current block, valid from the clock after `msg_start` or `advance` |
+
+**Operation.** Two registers are kept: `remaining`, the message bits not covered by earlier blocks, and `base`, the bits they covered. `t` is combinational:
+
+| `remaining` | `t` |
+| --- | --- |
+| 0 | 0 |
+| at least 512 | `base + 512` |
+| 1 to 511 | `base + remaining` |
+
+`advance` subtracts 512 from `remaining`, stopping at 0, and adds 512 to `base`. `msg_start` has priority over `advance`. There is no reset, since both registers are data loaded by `msg_start`.
+
+Example, a message of 119 bytes (952 bits): block 0 has `t = 512`, block 1 has `t = 952`. For 56 bytes (448 bits) the second block holds only padding: `t = 448`, then 0.
+
+The module does not observe the compression core. The lane pulses `advance` when the core accepts a block, on the same edge at which the core takes `t`.
+
+**Verification.** `rtl/tb/blake256_counter_gen_tb.sv` applies the 12 records of `counter_gen.mem`, including a length above 2^32 bits, and runs them a second time. It checks `t` for every block, that `t` holds between `advance` pulses, that a new `msg_start` interrupts a longer message and wins over `advance`, and the values for 56 and 119 bytes from `PLAN.md` §2.4, independently of the Python model. Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_blake256_counter_gen.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with `t` not zero in a padding-only block, and with the length comparison cut to 32 bits.
+
+Synthesis has not been run for this module, so there are no resource or timing figures yet.
