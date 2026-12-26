@@ -89,7 +89,8 @@ initial $readmemh("stream_in.mem", beats);
 | `axis_sync_fifo` | passed | own run and in the lane |
 | `blake256_lane` | passed | own run |
 | `axis_msg_distributor` | passed for 1, 3 and 4 lanes | own run |
-| `axis_digest_collector`, `blake256_stream_wrapper` | not written yet | - |
+| `axis_digest_collector` | passed for 1, 3 and 4 lanes | own run |
+| `blake256_stream_wrapper` | not written yet | - |
 
 All synthesis runs were out of context. Nothing has been placed and routed or run on the board yet. `blake256_pkg` is a package and is tested through the modules that use it.
 
@@ -478,3 +479,35 @@ vivado -mode batch -source scripts/test_axis_msg_distributor.tcl
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with the pointer restarted after each batch, and with one beat counted short.
 
 **Synthesis** (out of context, `N_LANES = 8`): 91 LUTs, 37 registers, no latches. Timing was not checked for this module on its own.
+
+## Digest collector: `axis_digest_collector`
+
+`rtl/axis_digest_collector.sv` reads the digests of the lanes in round-robin order and sends them on the output stream (`PLAN.md` §4.2 and §6.3).
+
+**Parameter:** `N_LANES = 8`.
+
+**Ports.**
+
+| Signal | Direction | Width | Meaning |
+| --- | --- | ---: | --- |
+| `clk`, `resetn` | in | 1 | clock; synchronous reset, active low |
+| `lane_valid`, `lane_ready` | in, out | `N_LANES` | handshake, one bit per lane |
+| `lane_digest` | in | `256 * N_LANES` | digest of lane `i` at `[256*i +: 256]` |
+| `lane_last` | in | `N_LANES` | last digest of the batch |
+| `m_axis_tdata`, `m_axis_tkeep` | out | 128, 16 | output beat; all bytes valid |
+| `m_axis_tvalid`, `m_axis_tready` | out, in | 1 | handshake of the output stream |
+| `m_axis_tlast` | out | 1 | last beat of the batch |
+
+**Operation.** The module waits for the lane its pointer selects, even if other lanes have finished earlier, so digest `k` belongs to message `k`. It sends `h0..h3` and then `h4..h7`, each word byte-swapped so that memory holds the standard digest byte string. The lane is acknowledged with the second beat, and `tlast` is set on that beat if the digest is marked last. The pointer starts at the same lane as in the distributor and is not reset between batches.
+
+No data is stored, since a lane holds its digest until it is acknowledged. As a result, `m_axis_tready` reaches combinationally into the control logic of the lanes. The timing of this path has to be checked in the full build.
+
+**Verification.** `rtl/tb/axis_digest_collector_tb.sv` tests `N_LANES` = 1, 3 and 4 with models of the lanes that offer the digests of `stream_out.mem`, two batches per pass. The passes are: all lanes ready at once, lanes finishing at random times, output backpressure and both. It checks every beat and `tlast`, that only the current lane is acknowledged, that a waiting beat does not change, and that without delays one beat passes per clock. Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_axis_digest_collector.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, without the byte swap, and with `tlast` set on both beats.
+
+**Synthesis** (out of context, `N_LANES = 8`): 544 LUTs, mostly the multiplexer that selects one of eight digests, 15 registers, no latches. Timing was not checked for this module on its own.
