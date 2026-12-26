@@ -190,4 +190,31 @@ Synthesis has not been run for this module, so there are no resource or timing f
 
 The package has no testbench of its own: it is tested through the modules that use it. Its values were also compared once with the Python model, using a temporary testbench that is not in the repository.
 
+## Message schedule: `blake256_msg_sched`
+
+`rtl/blake256_msg_sched.sv` selects the message words of one half-round and XORs them with constants (`blake.pdf` §2.1.2, `PLAN.md` §6.3). Its output `mc` is the input of the same name of `blake256_round_step`.
+
+**Ports:** inputs `clk`, `m[511:0]` (16 message words) and `step[4:0]` (half-round 0–27); output `mc[255:0]`, where words `2i` and `2i+1` are `x` and `y` of G unit `i`.
+
+**Operation.**
+
+1. The round is `step/2`. The permutation is `s = SIGMA[round mod 10]`, with `mod 10` done as a compare and subtract, so rounds 10–13 reuse permutations 0–3.
+2. Even steps (column step) use `s[0..7]`, odd steps (diagonal step) use `s[8..15]`.
+3. For unit `i`, with `p = 2i` (plus 8 on odd steps): `x = m[s[p]] ^ C[s[p+1]]` and `y = m[s[p+1]] ^ C[s[p]]`. Each message word takes the constant of the other index.
+
+**Timing.** `mc` is registered and appears one clock after `step`. The register keeps the wide multiplexers that pick the message words out of the path through the G functions. The compression module therefore has to request each step one clock ahead. The register holds data only, so it has no reset.
+
+**Verification.** `rtl/tb/blake256_msg_sched_tb.sv` applies the three records of `msg_sched.mem` (two random messages and one with `m[i] = i`) for all 28 steps. It checks that:
+
+- `mc` does not change before the clock edge and has the expected value after it,
+- steps 20–27 give the same words as steps 0–7.
+
+Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_blake256_msg_sched.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with the constants deliberately not crossed, and with the output register replaced by combinational logic.
+
 Synthesis has not been run for this module, so there are no resource or timing figures yet.
