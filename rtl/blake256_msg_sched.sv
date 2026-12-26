@@ -14,10 +14,13 @@ module blake256_msg_sched
     logic [3:0]   perm;     // rnd mod 10, selects the row of SIGMA
     logic [255:0] mc_next;
 
-    assign rnd  = step[4:1];
-    assign perm = (rnd >= 4'd10) ? rnd - 4'd10 : rnd;
-
+    // rnd and perm are computed inside this block on purpose. As separate assigns, xsim did
+    // not re-run the block when only perm changed (step 30 -> 0 with the same m), and
+    // mc kept stale words when a lane got the same block twice in a row.
     always_comb begin
+        rnd  = step[4:1];
+        perm = (rnd >= 4'd10) ? rnd - 4'd10 : rnd;
+
         for (int i = 0; i < 4; i++) begin
             logic [3:0] p;          // position in the permutation: 2i, plus 8 in diagonal steps
             logic [3:0] ix, iy;     // indices of the two message words of G unit i

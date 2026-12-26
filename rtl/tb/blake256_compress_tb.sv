@@ -4,7 +4,8 @@
 // sw/model/gen_vectors.py, one record = h[8] m[16] t_lo t_hi h_next[8].
 // Records 0..2 are the blocks of the two messages of blake.pdf C.1, the rest are random
 // (with t above 2^32).
-// Pass 0 offers blocks back to back, pass 1 with random gaps.
+// Pass 0 offers blocks back to back, pass 1 with random gaps, pass 2 sends every block
+// twice in a row (unchanged inputs from one block to the next).
 module blake256_compress_tb;
 
     localparam int N_CASES = 23;
@@ -53,13 +54,18 @@ module blake256_compress_tb;
         end
     endtask
 
+    // Record that produces result number n: passes 0 and 1, then pass 2 (pairs).
+    function automatic int record_of(input int n);
+        return (n < 2*N_CASES) ? n % N_CASES : (n - 2*N_CASES) / 2;
+    endfunction
+
     // Monitor: sees the values from just before each clock edge.
     always @(posedge clk) begin
         cycle++;
         if (resetn) begin
             if (done) begin
                 int k;
-                k = finished % N_CASES;
+                k = record_of(finished);
                 // done is set at edge 30, so it is first seen at edge 31.
                 check("clocks from accept to done", finished, PERIOD, cycle - accept_cycle);
                 check("done is one clock", finished, 0, done_before);
@@ -138,12 +144,18 @@ module blake256_compress_tb;
             end
             send(k);
         end
+
+        // Pass 2: the same block twice in a row.
+        for (int k = 0; k < N_CASES; k++) begin
+            send(k);
+            send(k);
+        end
         start_valid = 1'b0;
         drive_junk();
         repeat (2*PERIOD) @(negedge clk);
 
-        check("blocks accepted", 0, 2*N_CASES, accepted);
-        check("blocks finished", 0, 2*N_CASES, finished);
+        check("blocks accepted", 0, 4*N_CASES, accepted);
+        check("blocks finished", 0, 4*N_CASES, finished);
         if (errors == 0 && checks > 0)
             $display("TEST PASSED");
         else

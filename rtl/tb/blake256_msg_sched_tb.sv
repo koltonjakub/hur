@@ -59,14 +59,27 @@ module blake256_msg_sched_tb;
                 seen[s] = mc;
             end
 
+            // Between two blocks the step counter goes on to 30 and jumps back to 0.
+            // With an unchanged m the words of step 0 must still be selected again.
+            for (int s = N_STEPS; s <= 30; s++) begin
+                @(negedge clk);
+                step = 5'(s);
+            end
+            @(negedge clk);
+            step = 5'd0;
+            @(posedge clk);
+            #1;
+            for (int i = 0; i < 8; i++)
+                check(k, 0, "same block again", i, mem[REC_W*k + 16 + i], mc[32*i +: 32]);
+
             // Rounds 10..13 reuse permutations 0..3.
             for (int s = 20; s < N_STEPS; s++)
                 for (int i = 0; i < 8; i++)
                     check(k, s, "repeat of step-20", i, seen[s-20][32*i +: 32], seen[s][32*i +: 32]);
         end
 
-        // Value checks + hold checks (all steps but the first) + repeat checks
-        if (errors == 0 && checks == 8*(N_CASES*N_STEPS + N_CASES*N_STEPS - 1 + N_CASES*8))
+        // Value + hold (all steps but the first) + repeat + same-block checks
+        if (errors == 0 && checks == 8*(N_CASES*N_STEPS + N_CASES*N_STEPS - 1 + N_CASES*8 + N_CASES))
             $display("TEST PASSED");
         else
             $display("TEST FAILED (%0d)", errors);
