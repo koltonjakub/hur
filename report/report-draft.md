@@ -603,3 +603,7 @@ The 2 and 4 lane variants have not been built yet.
 - The numpy model needed 15.9 s for the same 60 787 messages (one run, in chunks of 8192), about 100 times the whole-system time. This is **not** the required baseline: the optimized C version is still missing.
 
 **Open point: PL-only throughput is about half of the estimate.** The input buffer of 64 MiB took 91 ms, about 737 MB/s or 2.2 clocks per 128-bit beat. The stream could carry 1600 MB/s, and the simulation with an ideal source reached one beat per clock in steady state, so the limit is probably outside the accelerator, in the path from DDR through HP0 and the DMA. This has not been investigated. Candidates to check are the DMA burst size (left at its default) and the data width of the HP0 port at run time. A run with the 1-lane bitstream has not been recorded.
+
+## TODO
+
+- [ ] **Keep the repository layout on the board.** `scripts/deploy.sh` copies everything into one flat folder and `sw/pynq/demo.ipynb` expects that, so the notebook does not run from `sw/pynq/` in a plain clone, and it does not load the bitstream from `deployment/` as `spec.md` §3.4 words it. Fix: `deploy.sh` keeps the folders (`sw/model/`, `sw/pynq/`, `deployment/`, `data/`), and the notebook finds the repository root and loads `deployment/blake256.bit`.
