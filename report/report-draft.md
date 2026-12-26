@@ -73,3 +73,34 @@ initial $readmemh("g.mem", mem);
 logic [127:0] beats [0:154];
 initial $readmemh("stream_in.mem", beats);
 ```
+
+# HW Implementation
+
+## G function: `blake256_g`
+
+`rtl/blake256_g.sv` implements the G function of BLAKE-256 (`blake.pdf` §2.1.2, `PLAN.md` §2.2). It is the smallest unit of the compression core: the round step will use four instances in parallel.
+
+**Ports** (all 32 bits): inputs `a b c d x y`, outputs `a_o b_o c_o d_o`. `x` and `y` are a message word already XORed with its constant, so the module needs no constants or permutation table.
+
+**Structure.** The module is purely combinational, with no clock or reset. The two halves of G follow each other in one path:
+
+| Half | Steps |
+| --- | --- |
+| first, uses `x` | `a = a+b+x`, `d = (d^a)>>>16`, `c = c+d`, `b = (b^c)>>>12` |
+| second, uses `y` | `a = a+b+y`, `d = (d^a)>>>8`, `c = c+d`, `b = (b^c)>>>7` |
+
+- Additions are modulo 2^32: results are 32 bits wide and the carry is dropped.
+- Rotations have fixed distances, so they are only a rewiring of bits and use no logic.
+- Each three-operand sum is one expression, so that synthesis can use a ternary adder.
+
+**Verification.** `rtl/tb/blake256_g_tb.sv` applies the 1002 cases of `g.mem` (all zeros, all ones and 1000 random) and checks all four outputs, 4008 checks in total. A vector file that fails to load and a hung simulation both end in `TEST FAILED`. Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_blake256_g.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. With the `>>>7` rotation deliberately broken, the test reported mismatches on `b` and failed.
+
+The script uses `run_tb` from `scripts/sim_common.tcl`, shared by the test scripts of later modules. In batch mode it closes the simulation before reading the log, because xsim had not yet flushed the `TEST PASSED` line while the simulation was open.
+
+Synthesis has not been run for this module, so there are no resource or timing figures yet.
