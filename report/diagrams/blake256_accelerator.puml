@@ -1,0 +1,44 @@
+@startuml blake256_accelerator
+!pragma layout smetana
+title blake256_stream_wrapper - internal component diagram
+skinparam componentStyle uml2
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam packageStyle rectangle
+skinparam nodesep 45
+skinparam ranksep 50
+interface "s_axis\n128b" as SA
+interface "m_axis\n128b" as MA
+package "blake256_stream_wrapper (.v)" #FFF9E8 {
+  component "axis_msg_distributor\nround-robin per message" as DIST
+  package "blake256_lane [0..N_LANES-1]" as LANE #EAF2FB {
+    component "axis_sync_fifo\n512 x 129b" as FIFO
+    component "blake256_block_assembler\n4 beats to 512b, byte swap" as ASM
+    component "blake256_counter_gen" as CTR
+    component "lane control\nchain value + digest register" as LCTL
+    package "blake256_compress" as CMP #F3F8EC {
+      component "init / FSM / finalize\nstate v[0..15]" as FSM
+      component "blake256_msg_sched\nsigma mux + constants" as SCH
+      component "blake256_round_step\ncolumn / diagonal" as RND
+      component "blake256_g  x4" as G
+    }
+  }
+  component "axis_digest_collector\nround-robin, 256b to 2 beats" as COL
+}
+SA --> DIST
+DIST --> FIFO : lane stream 128b + last\n(N_LANES copies)
+FIFO --> ASM : 129b valid/ready
+ASM --> CTR : msg_start, len_bits[63:0],\nblock accept
+ASM --> LCTL : block[511:0], first,\nfinal, batch_last
+CTR --> LCTL : t[63:0]
+LCTL --> FSM : start valid/ready\nh[255:0], m[511:0], t[63:0]
+FSM --> SCH : m[511:0], step[4:0]
+SCH --> RND : mc[0..7] (registered)
+FSM --> RND : v[511:0], diag
+RND --> G : a,b,c,d,x,y
+G --> RND : a',b',c',d'
+RND --> FSM : v_next[511:0]
+FSM --> LCTL : done, h_next[255:0]
+LCTL --> COL : digest[255:0] + batch_last\nvalid/ready
+COL --> MA : 2 beats/digest, TLAST at batch end
+@enduml

@@ -1,0 +1,36 @@
+@startuml blake256_system
+!pragma layout smetana
+title BLAKE-256 batch accelerator - system component diagram (AUP-ZU3, XCZU3EG)
+skinparam componentStyle uml2
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam packageStyle rectangle
+skinparam nodesep 45
+skinparam ranksep 55
+
+package "PS (Cortex-A53, Linux + PYNQ)" as PS #EAF2FB {
+  component "sw/pynq driver\n(Blake256Accel)" as DRV
+  component "sw/model\npad + frame + reference" as MODEL
+  component "DDR4 / CMA buffers\nin_buf, out_buf" as DDR
+  component "zynq_ultra_ps_e_0\npl_clk0 = 100 MHz\npl_resetn0" as ZPS
+}
+package "PL (single 100 MHz clock domain)" as PL #F3F8EC {
+  component "smartconnect_ctrl\n1 SI / 1 MI" as SCC
+  component "axi_dma_0\nsimple mode\nMM2S + S2MM" as DMA
+  component "smartconnect_data\n2 SI / 1 MI" as SCD
+  component "proc_sys_reset_0" as RST
+  component "blake256_stream_wrapper_0\n(N_LANES = 8)" as ACC #FFF4D6
+}
+MODEL --> DRV : padded batch
+DRV --> DDR : fill / read
+DDR <--> ZPS : DDR controller
+ZPS --> SCC : M_AXI_HPM0_FPD\nAXI4 control
+SCC --> DMA : S_AXI_LITE\nAXI4-Lite 32b
+DMA --> SCD : M_AXI_MM2S\nAXI4 128b read
+DMA --> SCD : M_AXI_S2MM\nAXI4 128b write
+SCD --> ZPS : S_AXI_HP0_FPD\nAXI4 128b
+DMA --> ACC : M_AXIS_MM2S to s_axis\nAXI4-Stream 128b
+ACC --> DMA : m_axis to S_AXIS_S2MM\nAXI4-Stream 128b + TLAST
+ZPS ..> RST : pl_resetn0
+RST ..> ACC : aresetn
+@enduml
