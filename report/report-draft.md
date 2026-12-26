@@ -218,3 +218,53 @@ vivado -mode batch -source scripts/test_blake256_msg_sched.tcl
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with the constants deliberately not crossed, and with the output register replaced by combinational logic.
 
 Synthesis has not been run for this module, so there are no resource or timing figures yet.
+
+## Block compression: `blake256_compress`
+
+`rtl/blake256_compress.sv` compresses one 512-bit block (`blake.pdf` §2.1.2, `PLAN.md` §2.2 and §6.3). It connects `blake256_msg_sched` and `blake256_round_step` to registers for the message block, the incoming chain value and the state `v`, and runs 28 half-rounds. The salt is 0.
+
+**Ports.**
+
+| Signal | Direction | Width | Meaning |
+| --- | --- | ---: | --- |
+| `clk` | in | 1 | clock |
+| `resetn` | in | 1 | synchronous reset, active low; clears the control registers only |
+| `start_valid` | in | 1 | the caller offers a block on `h`, `m` and `t` |
+| `start_ready` | out | 1 | the core is idle; a block is accepted when both are high |
+| `h` | in | 256 | incoming chain value |
+| `m` | in | 512 | message block, 16 big-endian words, already padded |
+| `t` | in | 64 | counter of message bits including this block, 0 for a block of padding only |
+| `done` | out | 1 | high for one clock when a new result is ready |
+| `h_next` | out | 256 | outgoing chain value, stable until the next block finishes |
+
+The result side has no handshake: the caller has to use `h_next` before the next `done`.
+
+**Timing**, in clock edges from the accept:
+
+| Edge | Action |
+| --- | --- |
+| 0 | latch `m` and `h`, load the initial state `v` |
+| 1 | the message schedule registers the words of step 0 |
+| 2–29 | 28 half-rounds, one per clock |
+| 30 | `h_next = h ^ v[0..7] ^ v[8..15]`, `done` goes high |
+| 31 | the next block can be accepted |
+
+A 5-bit counter controls the whole sequence. It drives `step` of the scheduler directly, and `diag` of the round step is its inverted lowest bit, because the round step works one step behind the scheduler.
+
+**Throughput** (calculated): 64 bytes per 31 clocks, which is 206 MB/s for one core at 100 MHz.
+
+**Verification.** `rtl/tb/blake256_compress_tb.sv` applies the 23 blocks of `compress.mem` twice: first back to back, then each after a random pause of 0–40 clocks with random values on the inputs. It checks:
+
+- `h_next` against the Python model, and both digests of `blake.pdf` Appendix C.1 independently of it,
+- 31 clocks from accept to `done`, and between back-to-back accepts,
+- that `done` lasts one clock, `h_next` holds between blocks and nothing is accepted while the core is busy.
+
+Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_blake256_compress.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with the compression made one clock longer, and with the wrong half of `t` in one state word.
+
+Synthesis has not been run on this code, so there are no resource or timing figures yet. The 100 MHz target is still to be confirmed.
