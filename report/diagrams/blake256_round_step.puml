@@ -1,0 +1,63 @@
+@startuml blake256_round_step
+!pragma layout smetana
+title blake256_round_step - generated structure (word i = bits [32*i +: 32])
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam defaultTextAlignment left
+
+rectangle "v[511:0], mc[255:0], diag" as V
+
+rectangle "**g_unit[0].u_g**  (G0 / G4)\n----\na = v[0]\nb = diag ? v[5] : v[4]\nc = diag ? v[10] : v[8]\nd = diag ? v[15] : v[12]\nx = mc[0]\ny = mc[1]" as U0 #FFF0B3
+rectangle "**g_unit[1].u_g**  (G1 / G5)\n----\na = v[1]\nb = diag ? v[6] : v[5]\nc = diag ? v[11] : v[9]\nd = diag ? v[12] : v[13]\nx = mc[2]\ny = mc[3]" as U1 #FFD6D6
+rectangle "**g_unit[2].u_g**  (G2 / G6)\n----\na = v[2]\nb = diag ? v[7] : v[6]\nc = diag ? v[8] : v[10]\nd = diag ? v[13] : v[14]\nx = mc[4]\ny = mc[5]" as U2 #D6F0D6
+rectangle "**g_unit[3].u_g**  (G3 / G7)\n----\na = v[3]\nb = diag ? v[4] : v[7]\nc = diag ? v[9] : v[11]\nd = diag ? v[14] : v[15]\nx = mc[6]\ny = mc[7]" as U3 #D6E4FF
+
+rectangle "**column 0 of v_next**\n----\nv_next[0] = a_res[0]\nv_next[4] = diag ? b_res[3] : b_res[0]\nv_next[8] = diag ? c_res[2] : c_res[0]\nv_next[12] = diag ? d_res[1] : d_res[0]" as O0
+rectangle "**column 1 of v_next**\n----\nv_next[1] = a_res[1]\nv_next[5] = diag ? b_res[0] : b_res[1]\nv_next[9] = diag ? c_res[3] : c_res[1]\nv_next[13] = diag ? d_res[2] : d_res[1]" as O1
+rectangle "**column 2 of v_next**\n----\nv_next[2] = a_res[2]\nv_next[6] = diag ? b_res[1] : b_res[2]\nv_next[10] = diag ? c_res[0] : c_res[2]\nv_next[14] = diag ? d_res[3] : d_res[2]" as O2
+rectangle "**column 3 of v_next**\n----\nv_next[3] = a_res[3]\nv_next[7] = diag ? b_res[2] : b_res[3]\nv_next[11] = diag ? c_res[1] : c_res[3]\nv_next[15] = diag ? d_res[0] : d_res[3]" as O3
+
+U0 -[hidden]right- U1
+U1 -[hidden]right- U2
+U2 -[hidden]right- U3
+O0 -[hidden]right- O1
+O1 -[hidden]right- O2
+O2 -[hidden]right- O3
+
+V -[#A66F00,thickness=2]-> U0 : <color:#A66F00>**unit 0 reads**</color>\n<color:#A66F00>col:  v[0] v[4] v[8] v[12]</color>\n<color:#A66F00>diag: v[0] v[5] v[10] v[15]</color>
+V -[#C62828,thickness=2]-> U1 : <color:#C62828>**unit 1 reads**</color>\n<color:#C62828>col:  v[1] v[5] v[9] v[13]</color>\n<color:#C62828>diag: v[1] v[6] v[11] v[12]</color>
+V -[#2E7D32,thickness=2]-> U2 : <color:#2E7D32>**unit 2 reads**</color>\n<color:#2E7D32>col:  v[2] v[6] v[10] v[14]</color>\n<color:#2E7D32>diag: v[2] v[7] v[8] v[13]</color>
+V -[#1565C0,thickness=2]-> U3 : <color:#1565C0>**unit 3 reads**</color>\n<color:#1565C0>col:  v[3] v[7] v[11] v[15]</color>\n<color:#1565C0>diag: v[3] v[4] v[9] v[14]</color>
+U0 -[#A66F00,thickness=2]-> O0 : <color:#A66F00>**a[0]** -> v_next[0]</color>\n<color:#A66F00>col: b[0] -> v_next[4]</color>\n<color:#A66F00>col: c[0] -> v_next[8]</color>\n<color:#A66F00>col: d[0] -> v_next[12]</color>
+U0 -[#A66F00,dashed]-> O1 : <color:#A66F00>diag: **b[0]** -> v_next[5]</color>
+U0 -[#A66F00,dashed]-> O2 : <color:#A66F00>diag: **c[0]** -> v_next[10]</color>
+U0 -[#A66F00,dashed]-> O3 : <color:#A66F00>diag: **d[0]** -> v_next[15]</color>
+U1 -[#C62828,thickness=2]-> O1 : <color:#C62828>**a[1]** -> v_next[1]</color>\n<color:#C62828>col: b[1] -> v_next[5]</color>\n<color:#C62828>col: c[1] -> v_next[9]</color>\n<color:#C62828>col: d[1] -> v_next[13]</color>
+U1 -[#C62828,dashed]-> O2 : <color:#C62828>diag: **b[1]** -> v_next[6]</color>
+U1 -[#C62828,dashed]-> O3 : <color:#C62828>diag: **c[1]** -> v_next[11]</color>
+U1 -[#C62828,dashed]-> O0 : <color:#C62828>diag: **d[1]** -> v_next[12]</color>
+U2 -[#2E7D32,thickness=2]-> O2 : <color:#2E7D32>**a[2]** -> v_next[2]</color>\n<color:#2E7D32>col: b[2] -> v_next[6]</color>\n<color:#2E7D32>col: c[2] -> v_next[10]</color>\n<color:#2E7D32>col: d[2] -> v_next[14]</color>
+U2 -[#2E7D32,dashed]-> O3 : <color:#2E7D32>diag: **b[2]** -> v_next[7]</color>
+U2 -[#2E7D32,dashed]-> O0 : <color:#2E7D32>diag: **c[2]** -> v_next[8]</color>
+U2 -[#2E7D32,dashed]-> O1 : <color:#2E7D32>diag: **d[2]** -> v_next[13]</color>
+U3 -[#1565C0,thickness=2]-> O3 : <color:#1565C0>**a[3]** -> v_next[3]</color>\n<color:#1565C0>col: b[3] -> v_next[7]</color>\n<color:#1565C0>col: c[3] -> v_next[11]</color>\n<color:#1565C0>col: d[3] -> v_next[15]</color>
+U3 -[#1565C0,dashed]-> O0 : <color:#1565C0>diag: **b[3]** -> v_next[4]</color>
+U3 -[#1565C0,dashed]-> O1 : <color:#1565C0>diag: **c[3]** -> v_next[9]</color>
+U3 -[#1565C0,dashed]-> O2 : <color:#1565C0>diag: **d[3]** -> v_next[14]</color>
+
+legend bottom
+**Arrows:** colour = G unit, solid = used in the column step (a in both), dashed = diagonal step only. b[1] means b_res[1].
+
+**diag = 0, column step** (word index and G function that reads and writes it)
+| a |<#FFF0B3>  0 G0 |<#FFD6D6>  1 G1 |<#D6F0D6>  2 G2 |<#D6E4FF>  3 G3 |
+| b |<#FFF0B3>  4 G0 |<#FFD6D6>  5 G1 |<#D6F0D6>  6 G2 |<#D6E4FF>  7 G3 |
+| c |<#FFF0B3>  8 G0 |<#FFD6D6>  9 G1 |<#D6F0D6> 10 G2 |<#D6E4FF> 11 G3 |
+| d |<#FFF0B3> 12 G0 |<#FFD6D6> 13 G1 |<#D6F0D6> 14 G2 |<#D6E4FF> 15 G3 |
+
+**diag = 1, diagonal step**
+| a |<#FFF0B3>  0 G4 |<#FFD6D6>  1 G5 |<#D6F0D6>  2 G6 |<#D6E4FF>  3 G7 |
+| b |<#D6E4FF>  4 G7 |<#FFF0B3>  5 G4 |<#FFD6D6>  6 G5 |<#D6F0D6>  7 G6 |
+| c |<#D6F0D6>  8 G6 |<#D6E4FF>  9 G7 |<#FFF0B3> 10 G4 |<#FFD6D6> 11 G5 |
+| d |<#FFD6D6> 12 G5 |<#D6F0D6> 13 G6 |<#D6E4FF> 14 G7 |<#FFF0B3> 15 G4 |
+end legend
+@enduml

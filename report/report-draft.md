@@ -104,3 +104,73 @@ Result in xsim (Vivado 2024.1): `TEST PASSED`. With the `>>>7` rotation delibera
 The script uses `run_tb` from `scripts/sim_common.tcl`, shared by the test scripts of later modules. In batch mode it closes the simulation before reading the log, because xsim had not yet flushed the `TEST PASSED` line while the simulation was open.
 
 Synthesis has not been run for this module, so there are no resource or timing figures yet.
+
+## Half-round: `blake256_round_step`
+
+`rtl/blake256_round_step.sv` computes one half-round: four `blake256_g` units work in parallel on the 4×4 state `v` (`PLAN.md` §6.3). A full round is two half-rounds, the column step and the diagonal step, so the same four units serve G0–G3 and G4–G7.
+
+**Ports:** inputs `v[511:0]` (state), `mc[255:0]` (message words XORed with constants) and `diag` (0: column step, 1: diagonal step); output `v_next[511:0]`. Word `i` of each bus is at `[32*i +: 32]`.
+
+**Structure.** The module is combinational. A `generate` loop creates the four units side by side. `diag` only selects which state words feed each unit and where its results go.
+
+![Half-round structure](diagrams/blake256_round_step.svg)
+
+### Words used by each unit
+
+| Unit `i` | `diag` | G function | `a` | `b` | `c` | `d` | `x`, `y` (`mc` words) |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | --- |
+| 0 | 0 (column) | G0 | 0 | 4 | 8 | 12 | 0, 1 |
+| 1 | 0 (column) | G1 | 1 | 5 | 9 | 13 | 2, 3 |
+| 2 | 0 (column) | G2 | 2 | 6 | 10 | 14 | 4, 5 |
+| 3 | 0 (column) | G3 | 3 | 7 | 11 | 15 | 6, 7 |
+| 0 | 1 (diagonal) | G4 | 0 | 5 | 10 | 15 | 0, 1 |
+| 1 | 1 (diagonal) | G5 | 1 | 6 | 11 | 12 | 2, 3 |
+| 2 | 1 (diagonal) | G6 | 2 | 7 | 8 | 13 | 4, 5 |
+| 3 | 1 (diagonal) | G7 | 3 | 4 | 9 | 14 | 6, 7 |
+
+The columns `a` to `d` are indices into `v`. The `mc` words of a unit are the same in both steps: `2i` is `x` and `2i+1` is `y`.
+
+### Index formulas of the diagonal step
+
+| Unit `i` | `a = i` | `b = 4+(i+1)%4` | `c = 8+(i+2)%4` | `d = 12+(i+3)%4` |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 5 | 10 | 15 |
+| 1 | 1 | 6 | 11 | 12 |
+| 2 | 2 | 7 | 8 | 13 |
+| 3 | 3 | 4 | 9 | 14 |
+
+Reading down a column gives one input across the four units; reading across a row gives the four inputs of one unit. In the 4×4 state, the words of a unit lie on a diagonal:
+
+```
+ 0   1   2   3     <- a
+ 4   5   6   7     <- b
+ 8   9  10  11     <- c
+12  13  14  15     <- d
+```
+
+Unit 0 takes `0, 5, 10, 15`: one row down and one column right each time. The other units start in the next columns and wrap around, which is what `% 4` does.
+
+### Writing the results back
+
+Every unit writes its results to the positions it read. Seen from the output, in the diagonal step column `i` of `v_next` is driven by these units:
+
+| Row of `v_next` | column 0 | column 1 | column 2 | column 3 | Unit for column `i` |
+| --- | --- | --- | --- | --- | --- |
+| `a`: words 0–3 | unit 0 | unit 1 | unit 2 | unit 3 | `i` |
+| `b`: words 4–7 | unit 3 | unit 0 | unit 1 | unit 2 | `(i+3)%4` |
+| `c`: words 8–11 | unit 2 | unit 3 | unit 0 | unit 1 | `(i+2)%4` |
+| `d`: words 12–15 | unit 1 | unit 2 | unit 3 | unit 0 | `(i+1)%4` |
+
+The inputs are selected with offsets +1, +2, +3 and the outputs with +3, +2, +1, because one undoes the other. In the column step every word of column `i` comes from unit `i`.
+
+### Verification
+
+`rtl/tb/blake256_round_step_tb.sv` applies the 128 records of `round_step.mem` (the 28 half-rounds of the one-zero-byte message and 100 random states) and checks all 16 output words. It also compares the state after round 1 with `blake.pdf` Appendix C.1, independently of the Python model. Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_blake256_round_step.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. With the unit index of the diagonal `b` results deliberately changed, the test reported wrong words `v_next[4..7]` and failed.
+
+Synthesis has not been run for this module, so there are no resource or timing figures yet.
