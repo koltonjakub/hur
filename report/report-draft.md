@@ -8,6 +8,35 @@ BLAKE-256 (salt = 0) in Python, in `sw/model/`.
 - `test_model.py`: checks digests against `blake.pdf` Appendix C.1 and `PLAN.md` §2.4, and batch against scalar for lengths 0–300.
 - `gen_vectors.py`: writes deterministic testbench vectors (`.mem`) to `rtl/tb/data/`.
 
+## Profiling execution time on PS for Software Model Algorithm:
+
+Below are results from run profile_stages.py on PS RealDigital AUP-ZU3 Board on c84250e4946166e371343c5f9cac5d32d6d3499b73ab6851a9961de45a57acdf
+
+**Scalar, one message**
+
+| Message | Blocks | Total | MB/s | padding | parsing | initialization | rounds | finalization | output |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 B | 2 | 5.045 ms | 0.01 | 13.5 us (0.3 %) | 87.6 us (1.7 %) | 41.4 us (0.8 %) | 4839.2 us (95.9 %) | 42.5 us (0.8 %) | 21.0 us (0.4 %) |
+| 1024 B | 17 | 41.277 ms | 0.02 | 18.6 us (0.0 %) | 675.7 us (1.6 %) | 245.8 us (0.6 %) | 39991.2 us (96.9 %) | 324.3 us (0.8 %) | 21.8 us (0.1 %) |
+| 16384 B | 257 | 616.841 ms | 0.03 | 36.3 us (0.0 %) | 9702.7 us (1.6 %) | 3366.1 us (0.5 %) | 598960.3 us (97.1 %) | 4729.2 us (0.8 %) | 46.4 us (0.0 %) |
+| 32768 B | 513 | 1248.370 ms | 0.03 | 87.4 us (0.0 %) | 19431.4 us (1.6 %) | 6959.0 us (0.6 %) | 1212111.9 us (97.1 %) | 9711.4 us (0.8 %) | 68.5 us (0.0 %) |
+| 65536 B | 1025 | 2492.900 ms | 0.03 | 241.4 us (0.0 %) | 40541.4 us (1.6 %) | 13932.9 us (0.6 %) | 2418752.6 us (97.0 %) | 19315.6 us (0.8 %) | 116.3 us (0.0 %) |
+
+**Numpy batch, messages of 1024 B**
+
+| Messages | Total | MB/s | padding | parsing | initialization | rounds | finalization | output |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 597.254 ms | 0.00 | 103.7 us (0.0 %) | 32.1 us (0.0 %) | 665.5 us (0.1 %) | 594326.9 us (99.5 %) | 1984.8 us (0.3 %) | 140.6 us (0.0 %) |
+| 16 | 599.732 ms | 0.03 | 105.6 us (0.0 %) | 82.5 us (0.0 %) | 671.3 us (0.1 %) | 596719.3 us (99.5 %) | 2004.3 us (0.3 %) | 149.2 us (0.0 %) |
+| 256 | 679.116 ms | 0.39 | 611.2 us (0.1 %) | 1407.1 us (0.2 %) | 932.4 us (0.1 %) | 673472.9 us (99.2 %) | 2415.1 us (0.4 %) | 277.1 us (0.0 %) |
+| 4096 | 1378.476 ms | 3.04 | 11390.2 us (0.8 %) | 31072.5 us (2.3 %) | 1445.2 us (0.1 %) | 1327093.5 us (96.3 %) | 6821.2 us (0.5 %) | 653.1 us (0.0 %) |
+| 8192 | 2085.340 ms | 4.02 | 23513.0 us (1.1 %) | 59837.0 us (2.9 %) | 1672.5 us (0.1 %) | 1986878.9 us (95.3 %) | 12319.9 us (0.6 %) | 1118.5 us (0.1 %) |
+| 16384 | 3536.194 ms | 4.74 | 46718.3 us (1.3 %) | 171298.1 us (4.8 %) | 2070.2 us (0.1 %) | 3287709.7 us (93.0 %) | 25750.5 us (0.7 %) | 2647.1 us (0.1 %) |
+| 32768 | 7321.788 ms | 4.58 | 94566.9 us (1.3 %) | 651729.5 us (8.9 %) | 2302.8 us (0.0 %) | 6513937.5 us (89.0 %) | 52439.3 us (0.7 %) | 6811.8 us (0.1 %) |
+| 65536 | 17390.032 ms | 3.86 | 189060.7 us (1.1 %) | 1267001.6 us (7.3 %) | 2937.5 us (0.0 %) | 15783500.2 us (90.8 %) | 123816.8 us (0.7 %) | 23715.7 us (0.1 %) |
+
+Conclusion: Initial testing confirms that almost all calculation is done in rounds, therefore moving it into PL is justified.
+
 ## Using the test vectors in Verilog testbenches
 
 Regenerate with `python3 gen_vectors.py` in `sw/model/`. The files are not to be edited by hand. Add them to the simulation fileset so `$readmemh` finds them by name.
