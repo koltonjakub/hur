@@ -76,9 +76,25 @@ initial $readmemh("stream_in.mem", beats);
 
 # HW Implementation
 
+## Status
+
+| Module | Testbench result (xsim) | Synthesis |
+| --- | --- | --- |
+| `blake256_g` | passed | in the lane |
+| `blake256_round_step` | passed | in the lane |
+| `blake256_msg_sched` | passed | in the lane |
+| `blake256_compress` | passed, 31 clocks per block | in the lane |
+| `blake256_counter_gen` | passed | in the lane |
+| `blake256_block_assembler` | passed | in the lane |
+| `axis_sync_fifo` | passed | own run and in the lane |
+| `blake256_lane` | passed | own run |
+| `axis_msg_distributor`, `axis_digest_collector`, `blake256_stream_wrapper` | not written yet | - |
+
+All synthesis runs were out of context. Nothing has been placed and routed or run on the board yet. `blake256_pkg` is a package and is tested through the modules that use it.
+
 ## G function: `blake256_g`
 
-`rtl/blake256_g.sv` implements the G function of BLAKE-256 (`blake.pdf` §2.1.2, `PLAN.md` §2.2). It is the smallest unit of the compression core: the round step will use four instances in parallel.
+`rtl/blake256_g.sv` implements the G function of BLAKE-256 (`blake.pdf` §2.1.2, `PLAN.md` §2.2). It is the smallest unit of the compression core: the round step uses four instances in parallel.
 
 **Ports** (all 32 bits): inputs `a b c d x y`, outputs `a_o b_o c_o d_o`. `x` and `y` are a message word already XORed with its constant, so the module needs no constants or permutation table.
 
@@ -103,7 +119,7 @@ Result in xsim (Vivado 2024.1): `TEST PASSED`. With the `>>>7` rotation delibera
 
 The script uses `run_tb` from `scripts/sim_common.tcl`, shared by the test scripts of later modules. In batch mode it closes the simulation before reading the log, because xsim had not yet flushed the `TEST PASSED` line while the simulation was open.
 
-Synthesis has not been run for this module, so there are no resource or timing figures yet.
+This module has not been synthesized on its own; it is included in the lane synthesis (see `blake256_lane`).
 
 ## Half-round: `blake256_round_step`
 
@@ -173,7 +189,7 @@ vivado -mode batch -source scripts/test_blake256_round_step.tcl
 
 Result in xsim (Vivado 2024.1): `TEST PASSED`. With the unit index of the diagonal `b` results deliberately changed, the test reported wrong words `v_next[4..7]` and failed.
 
-Synthesis has not been run for this module, so there are no resource or timing figures yet.
+This module has not been synthesized on its own; it is included in the lane synthesis (see `blake256_lane`).
 
 ## Shared package: `blake256_pkg`
 
@@ -217,7 +233,7 @@ vivado -mode batch -source scripts/test_blake256_msg_sched.tcl
 
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with the constants deliberately not crossed, and with the output register replaced by combinational logic.
 
-Synthesis has not been run for this module, so there are no resource or timing figures yet.
+This module has not been synthesized on its own; it is included in the lane synthesis (see `blake256_lane`).
 
 ## Block compression: `blake256_compress`
 
@@ -267,7 +283,7 @@ vivado -mode batch -source scripts/test_blake256_compress.tcl
 
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with the compression made one clock longer, and with the wrong half of `t` in one state word.
 
-Synthesis has not been run on this code, so there are no resource or timing figures yet. The 100 MHz target is still to be confirmed.
+This module has not been synthesized on its own. It is part of the synthesized lane (see `blake256_lane`), which met the 100 MHz constraint after synthesis, with the longest path inside the core.
 
 ## Block counter: `blake256_counter_gen`
 
@@ -305,7 +321,7 @@ vivado -mode batch -source scripts/test_blake256_counter_gen.tcl
 
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with `t` not zero in a padding-only block, and with the length comparison cut to 32 bits.
 
-Synthesis has not been run for this module, so there are no resource or timing figures yet.
+This module has not been synthesized on its own; it is included in the lane synthesis (see `blake256_lane`).
 
 ## Block assembler: `blake256_block_assembler`
 
@@ -346,7 +362,7 @@ vivado -mode batch -source scripts/test_blake256_block_assembler.tcl
 
 Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, without the byte swap, and with the module not waiting for `block_ready`.
 
-Synthesis has not been run for this module, so there are no resource or timing figures yet.
+This module has not been synthesized on its own; it is included in the lane synthesis (see `blake256_lane`).
 
 ## Stream FIFO: `axis_sync_fifo`
 
@@ -381,3 +397,55 @@ Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, wi
 | Registers | 29 |
 
 The setup slack was 8.8 ns. Eight lanes need 16 of the 216 RAMB36 blocks for their FIFOs.
+
+## Hashing lane: `blake256_lane`
+
+`rtl/blake256_lane.sv` hashes a sequence of messages, one block at a time (`PLAN.md` §6.3). It connects four modules and adds the chaining control:
+
+stream → `axis_sync_fifo` → `blake256_block_assembler` → `blake256_compress` → digest register,
+
+with `blake256_counter_gen` supplying `t`.
+
+**Parameter:** `FIFO_DEPTH = 512`.
+
+**Ports.**
+
+| Signal | Direction | Width | Meaning |
+| --- | --- | ---: | --- |
+| `clk`, `resetn` | in | 1 | clock; synchronous reset, active low |
+| `s_valid`, `s_ready` | in, out | 1 | handshake of the input stream |
+| `s_data`, `s_last` | in | 128, 1 | header and data beats; last beat of a batch |
+| `digest_valid`, `digest_ready` | out, in | 1 | handshake of the result |
+| `digest` | out | 256 | hash of one message, word `h_i` at `[32*i +: 32]` |
+| `digest_last` | out | 1 | digest of the last message of the batch |
+
+**Starting a block.** The core accepts a block when the assembler offers one and the lane does not hold it back. The first block of a message starts from `IV`, later blocks from the previous `h_next`. On the same edge the counter advances and the flags of the block (`final`, `batch_last`) are stored, since the assembler moves on while the core works.
+
+**Finishing a message.** When a final block is done, `h_next` is the digest:
+
+| Condition | Meaning |
+| --- | --- |
+| `finished = pending or (done and final)` | a digest is waiting in `h_next` |
+| `out_free = not digest_valid or digest_ready` | the digest register can be written |
+| `hold_off = finished and not out_free` | keep `h_next`, start no block |
+
+If the register is free, the digest moves and the next block can start in the same clock. Otherwise `pending` remembers the waiting digest. `hold_off` also covers the clock of `done` itself: the core is already idle then, and a new block would overwrite the stored flags. While the lane waits, the FIFO fills and finally `s_ready` goes low.
+
+**Verification.** `rtl/tb/blake256_lane_tb.sv` uses a 16-word FIFO and sends two batches: the 12 golden messages of `PLAN.md` §2.4, padded in the testbench, and the 11 messages of `stream_in.mem`. It does this four times: without stalls, with input gaps, with a blocked digest output and with both. It checks all digests and `digest_last`, that a waiting digest does not change, and that without stalls a block starts every 31 clocks, also across message boundaries. Run it from the repository root:
+
+```
+vivado -mode batch -source scripts/test_blake256_lane.tcl
+```
+
+Result in xsim (Vivado 2024.1): `TEST PASSED`. The test failed, as it should, with the next block held back only after `pending` was set (wrong digests), and with one clock lost after each digest (32 clocks between blocks).
+
+**Synthesis** (one lane, out of context, default parameters, 100 MHz constraint; not placed and routed):
+
+| Resource | Used |
+| --- | ---: |
+| LUT | 3622 |
+| Registers | 2775 |
+| RAMB36 | 2 |
+| Latches | 0 |
+
+The setup slack was 6.5 ns, with the longest path inside the compression core. Eight lanes would use about 29 000 LUTs, 41 % of the device (extrapolated).
