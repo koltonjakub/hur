@@ -9,3 +9,5 @@ build/
 xsim.dir/
 __pycache__/
 .ipynb_checkpoints/
+deployment/
+*.so
